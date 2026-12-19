@@ -643,6 +643,24 @@ mod tests {
     }
 
     #[test]
+    fn empty_pool_has_no_active_clients() {
+        let _guard = SHARED_TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = TestDataDir::new();
+        let previous = std::env::var_os("ABV_DATA_DIR");
+        std::env::set_var("ABV_DATA_DIR", dir.path());
+        let status = detect_active_clients_status();
+        match previous {
+            Some(path) => std::env::set_var("ABV_DATA_DIR", path),
+            None => std::env::remove_var("ABV_DATA_DIR"),
+        }
+        let status = status.unwrap();
+        assert!(status.classic_account_id.is_none() && status.ide_account_id.is_none());
+        assert!(status.agy_account_id.is_none() && status.acp_account_id.is_none());
+    }
+
+    #[test]
     fn test_set_current_account_id_with_target() {
         let _guard = SHARED_TEST_ENV_LOCK
             .lock()
@@ -4473,6 +4491,12 @@ pub fn detect_active_clients_status() -> Result<crate::models::ActiveClientsStat
         acp_account_id: index.current_acp_account_id.clone(),
         acp_email: None,
     };
+
+    // An empty pool has no match candidates. Opening Mini on a fresh
+    // install must not trigger a Keychain prompt or probe other clients.
+    if index.accounts.is_empty() {
+        return Ok(status);
+    }
 
     // [FIX #3726] 针对探测出的外部 refresh_token 进行快速按需匹配（彻底杜绝全量加载数百个小文件与 SQLite 密集查询）
     let find_email_by_id = |id: &str| -> Option<String> {

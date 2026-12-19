@@ -841,6 +841,16 @@ pub fn run() {
 
             apply_login_launch_policy(app);
 
+            #[cfg(target_os = "macos")]
+            if runtime_flags.tray_enabled && !modules::startup_quiet::is_armed()
+                && modules::island::install(app.handle())
+            {
+                // The island replaces only the automatic first show. Explicit opens
+                // (including a single-instance relaunch) still restore the console.
+                modules::startup_quiet::arm();
+                let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
             ensure_cli_symlinks();
 
             #[cfg(target_os = "linux")]
@@ -997,6 +1007,12 @@ pub fn run() {
             commands::show_main_window,
             commands::switch_to_main_window,
             commands::show_mini_view,
+            #[cfg(target_os = "macos")]
+            modules::island::island_preference,
+            #[cfg(target_os = "macos")]
+            modules::island::is_island_attached,
+            #[cfg(target_os = "macos")]
+            modules::island::is_console_docked,
             commands::hide_mini_view,
             commands::exit_app,
             commands::set_mini_view_pinned,

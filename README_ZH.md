@@ -1,6 +1,8 @@
 # Antigravity Tools 🚀
 > 专业级 AI 账号管理与协议代理系统 (v5.0.7)
 
+**Antigravity Island · macOS 灵动岛版** · [使用、源码构建和测试说明](docs/MACOS_ISLAND.md)。下方发布链接指向上游原版，原版不含灵动岛。
+
 <div align="center">
   <img src="public/icon.png" width="100" height="100" alt="Antigravity Tools Logo">
   <h3>Antigravity Tools</h3>

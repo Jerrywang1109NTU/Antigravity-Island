@@ -732,6 +732,9 @@
             "lightweight_mode_desc": "退出或最小化到托盘时销毁前端渲染进程，常驻内存可降至 ~35MB。重新打开主窗口时需要数毫秒重建。",
             "lightweight_mode_enabled": "已启用轻量模式",
             "lightweight_mode_disabled": "已禁用轻量模式",
+            "island": "顶部灵动岛",
+            "island_desc": "悬停预览额度，点击原地展开，再点图钉保持展开。关闭此选项后，下次启动将进入主控制台。",
+            "island_error": "无法更改顶部灵动岛设置",
             "tray_click_action": "托盘左键单击操作",
             "tray_click_action_desc": "选择单击系统托盘/菜单栏图标时的默认响应动作",
             "tray_click_action_mini": "弹出 Mini 悬浮监控窗 (推荐)",
@@ -2325,6 +2328,8 @@
         }
     },
     "update_notification": {
+        "island_notice": "灵动岛版仅检查原版更新，不会自动安装。原版不含顶部灵动岛。",
+        "upstream_release": "查看原版发布页",
         "title": "发现新版本",
         "message": "新版本已准备就绪，包含诸多优化与改进。当前版本: v{{current}}",
         "ready": "更新准备就绪",

@@ -590,6 +590,9 @@
             "lightweight_mode_desc": "退出或最小化到系統匣時銷毀前端渲染行程，常駐記憶體可降至約 35MB。重新開啟主視窗時需要數毫秒重建。",
             "lightweight_mode_enabled": "已啟用輕量模式",
             "lightweight_mode_disabled": "已停用輕量模式",
+            "island": "頂部靈動島",
+            "island_desc": "將游標停在靈動島上預覽額度，點一下即可原地展開，再按圖釘保持展開。關閉此選項後，下次啟動將進入主控台。",
+            "island_error": "無法變更頂部靈動島設定",
             "tray_click_action": "托盤左鍵單擊操作",
             "tray_click_action_desc": "選擇按一下系統托盤/功能表列圖示時的預設回應動作",
             "tray_click_action_mini": "彈出 Mini 懸浮監控視窗 (推薦)",
@@ -2164,6 +2167,8 @@
         "cached": "緩"
     },
     "update_notification": {
+        "island_notice": "靈動島版僅檢查原版更新，不會自動安裝。原版不含頂部靈動島。",
+        "upstream_release": "查看原版發佈頁",
         "title": "發現新版本",
         "message": "新版本已準備就緒，包含諸多優化與改進。目前版本: v{{current}}",
         "ready": "更新準備就緒",

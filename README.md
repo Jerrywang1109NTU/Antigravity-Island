@@ -1,6 +1,8 @@
 # Antigravity Tools 🚀
 > Professional Account Management & Protocol Proxy System for AI Services (v5.0.7)
 
+**Antigravity Island for macOS** · [Build and use the native island](docs/MACOS_ISLAND.md). The release links below provide upstream builds without the island.
+
 <div align="center">
   <img src="public/icon.png" width="100" height="100" alt="Antigravity Tools Logo">
   <h3>Antigravity Tools</h3>

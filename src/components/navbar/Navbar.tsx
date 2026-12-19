@@ -13,7 +13,7 @@ import type { NavItem } from './constants';
  * 职责: 只负责布局 and 状态管理,不处理响应式细节
  * 响应式逻辑由各个子组件独立处理
  */
-function Navbar() {
+function Navbar({ docked = false }: { docked?: boolean }) {
     const { t } = useTranslation();
     const { config, updateLanguage, updateTheme } = useConfigStore();
 
@@ -84,10 +84,10 @@ function Navbar() {
     return (
         <header
             style={{ position: 'sticky', top: 0, zIndex: 50 }}
-            className="pt-9 transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300"
+            className={`${docked ? '' : 'pt-9 '}transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300`}
         >
             {/* 窗口拖拽区域 - Tauri 专用 */}
-            {isTauri() && (
+            {isTauri() && !docked && (
                 <div
                     className="absolute top-9 left-0 right-0 h-16"
                     style={{ zIndex: 5, backgroundColor: 'rgba(0,0,0,0.001)' }}

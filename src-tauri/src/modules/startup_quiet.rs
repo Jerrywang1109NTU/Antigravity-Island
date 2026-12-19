@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Armed only for this process when a login-item launch should skip the
+/// Armed only for this process when a quiet login or island launch should skip the
 /// frontend's automatic first `show_main_window`. Explicit opens clear it.
 static QUIET_LAUNCH: AtomicBool = AtomicBool::new(false);
 
@@ -12,11 +12,16 @@ pub fn arm() {
     QUIET_LAUNCH.store(true, Ordering::SeqCst);
 }
 
+#[cfg(target_os = "macos")]
+pub fn is_armed() -> bool {
+    QUIET_LAUNCH.load(Ordering::SeqCst)
+}
+
 pub fn clear() {
     QUIET_LAUNCH.store(false, Ordering::SeqCst);
 }
 
-/// Returns true once, for the automatic first show of a quiet login launch.
+/// Returns true once, for the automatic first show.
 pub fn take() -> bool {
     QUIET_LAUNCH.swap(false, Ordering::SeqCst)
 }
@@ -40,7 +45,11 @@ mod tests {
 
         assert!(!take());
         arm();
+        #[cfg(target_os = "macos")]
+        assert!(is_armed());
         assert!(take());
+        #[cfg(target_os = "macos")]
+        assert!(!is_armed());
         assert!(!take());
 
         arm();

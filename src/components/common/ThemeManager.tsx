@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useConfigStore } from '../../stores/useConfigStore';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
-import { isLinux } from '../../utils/env';
+import { isLinux, isMac } from '../../utils/env';
 
 export default function ThemeManager() {
     const { config, loadConfig } = useConfigStore();
@@ -12,6 +12,9 @@ export default function ThemeManager() {
     useEffect(() => {
         const init = async () => {
             await loadConfig();
+            // On macOS show_main_window owns the launch decision, including quiet
+            // login and island mode. A delayed show here would steal focus.
+            if (isMac()) return;
             // Show window after a short delay to ensure React has painted (main window only)
             setTimeout(async () => {
                 if (typeof window !== 'undefined' && (window as any).__TAURI_INTERNALS__) {

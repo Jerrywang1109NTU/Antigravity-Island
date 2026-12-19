@@ -1317,6 +1317,10 @@ pub async fn switch_to_main_window(app: tauri::AppHandle) -> Result<(), String> 
     // 统一调度到操作系统主线程执行窗口唤起与收起，消除跨线程 AppKit/Win32 冲突与 0-可见窗口悬空死锁 (Fixes #3744)
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        if crate::modules::island::open_console(&app_handle) {
+            return;
+        }
         let _ = crate::modules::lightweight::exit_lightweight_mode(&app_handle);
         let _ = app_handle.emit("tray://show-window", ());
 

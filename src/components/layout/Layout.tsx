@@ -1,4 +1,6 @@
 import { Outlet } from 'react-router-dom';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import Navbar from '../navbar/Navbar';
 import BackgroundTaskRunner from '../common/BackgroundTaskRunner';
@@ -9,8 +11,8 @@ import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { PedalNoticeModal } from '../pedal/PedalNoticeModal';
 import { PedalBanner } from '../pedal/PedalBanner';
 import MiniView from './MiniView';
-import { useEffect, useRef } from 'react';
-import { isTauri } from '../../utils/env';
+import { useEffect, useRef, useState } from 'react';
+import { isMac, isTauri } from '../../utils/env';
 import { ensureFullViewState } from '../../utils/windowManager';
 import { getAccountTier } from '../../types/account';
 import { getGroupQuotaSummaries } from '../../utils/quotaDisplay';
@@ -20,6 +22,34 @@ function Layout() {
     const { accounts, updateAccountPriority, toggleProxyStatus } = useAccountStore();
     const { active, checkCandidates, checkAndAutoRecover } = usePedalModeStore();
     const prevFingerprintRef = useRef<string>('');
+
+    // AppKit owns the title area while the full console is in the island.
+    const [consoleDocked, setConsoleDocked] = useState<boolean | null>(() => isTauri() && isMac() ? null : false);
+    useEffect(() => {
+        if (!isTauri() || !isMac()) return;
+        let disposed = false;
+        let receivedEvent = false;
+        let unlisten: UnlistenFn | undefined;
+
+        const subscribe = async () => {
+            const stop = await listen<boolean>('island://console-docked', ({ payload }) => {
+                if (disposed) return;
+                receivedEvent = true;
+                setConsoleDocked(payload);
+            });
+            if (disposed) return stop();
+            unlisten = stop;
+            const docked = await invoke<boolean>('is_console_docked');
+            if (!disposed && !receivedEvent) setConsoleDocked(docked);
+        };
+        subscribe().catch(() => {
+            if (!disposed && !receivedEvent) setConsoleDocked(false);
+        });
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, []);
 
     // 蹬额度模式：账号状态变化或配额刷新时自动检测（基于配额关键指标指纹防抖防重入）
     useEffect(() => {
@@ -65,10 +95,10 @@ function Layout() {
     // This handles the case where the app was closed in Mini View (small size, no decorations)
     // and restarted (defaults to Full View state but keeps last window properties)
     useEffect(() => {
-        if (!isMiniView && isTauri()) {
+        if (!isMiniView && isTauri() && consoleDocked === false) {
             ensureFullViewState();
         }
-    }, [isMiniView]);
+    }, [isMiniView, consoleDocked]);
 
     if (!isTauri() && isMiniView) {
         return (
@@ -84,24 +114,26 @@ function Layout() {
     return (
         <div className="h-screen flex flex-col bg-[#FAFBFC] dark:bg-base-300">
             {/* 全局窗口拖拽区域 - 使用 JS 手动触发拖拽，解决 HTML 属性失效问题 */}
-            <div
-                className="fixed top-0 left-0 right-0 h-9"
-                style={{
-                    zIndex: 9999,
-                    backgroundColor: 'rgba(0,0,0,0.001)',
-                    cursor: 'default',
-                    userSelect: 'none',
-                    WebkitUserSelect: 'none'
-                }}
-                data-tauri-drag-region
-                onMouseDown={() => {
-                    getCurrentWindow().startDragging();
-                }}
-            />
+            {consoleDocked === false && (
+                <div
+                    className="fixed top-0 left-0 right-0 h-9"
+                    style={{
+                        zIndex: 9999,
+                        backgroundColor: 'rgba(0,0,0,0.001)',
+                        cursor: 'default',
+                        userSelect: 'none',
+                        WebkitUserSelect: 'none'
+                    }}
+                    data-tauri-drag-region
+                    onMouseDown={() => {
+                        getCurrentWindow().startDragging();
+                    }}
+                />
+            )}
             <BackgroundTaskRunner />
             <ToastContainer />
             <PedalNoticeModal />
-            <Navbar />
+            <Navbar docked={consoleDocked !== false} />
             <PedalBanner />
             <main className="flex-1 overflow-hidden flex flex-col relative">
                 <Outlet />

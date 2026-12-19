@@ -102,10 +102,15 @@ pub fn hide_mini_window(app: &tauri::AppHandle) {
 
     #[cfg(not(target_os = "android"))]
     {
+        #[cfg(target_os = "macos")]
+        if super::island::is_island_attached() {
+            super::island::dismiss(app);
+            return;
+        }
+        set_mini_view_active(false);
         if let Some(window) = app.get_webview_window("mini") {
             let _ = window.hide();
         }
-        set_mini_view_active(false);
 
         #[cfg(target_os = "macos")]
         {
@@ -230,6 +235,12 @@ pub fn handle_tray_click(app: &tauri::AppHandle, rect: Option<tauri::Rect>) {
 
     #[cfg(not(target_os = "android"))]
     {
+        #[cfg(target_os = "macos")]
+        if super::island::is_island_attached() {
+            super::island::toggle(app);
+            return;
+        }
+
         // 1. 最近失焦防抖过滤：若由于点击托盘导致窗口刚失去焦点 (<300ms)，视作自然关闭，避免误重开抖动
         if is_recent_blur() {
             return;
@@ -330,7 +341,7 @@ pub fn handle_tray_click(app: &tauri::AppHandle, rect: Option<tauri::Rect>) {
         let _ = window.show();
         let _ = window.set_focus();
         set_mini_view_active(true);
-        let _ = app.emit("tray://show-mini-view", ());
+        let _ = app.emit("tray://show-mini-view", false);
     }
 }
 
@@ -1023,7 +1034,10 @@ pub fn update_tray_menus(app: &tauri::AppHandle) {
                 if let Some(tray) = app_handle_for_main.tray_by_id("main") {
                     let _ = tray.set_tooltip(Some(tooltip_text));
                     #[cfg(target_os = "macos")]
-                    let _ = tray.set_title(macos_title);
+                    {
+                        super::island::update_summary(macos_title.as_deref());
+                        let _ = tray.set_title(macos_title);
+                    }
                 }
 
                 // Rebuild menu items (dynamic quotas + shortcuts) safely on the UI main thread

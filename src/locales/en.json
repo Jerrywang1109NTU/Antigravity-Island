@@ -734,6 +734,9 @@
             "lightweight_mode_desc": "Destroy the webview renderer process when minimized or closed to tray. Reduces memory to ~35MB, with a slight delay when reopening the window.",
             "lightweight_mode_enabled": "Lightweight mode enabled",
             "lightweight_mode_disabled": "Lightweight mode disabled",
+            "island": "Dynamic Island at the top of the screen",
+            "island_desc": "Hover to preview quotas, click to expand in place, then click the pin to keep it open. Turn this off to open the main console on the next launch.",
+            "island_error": "Could not change the Dynamic Island setting",
             "tray_click_action": "Tray Left-Click Action",
             "tray_click_action_desc": "Choose the default response when clicking the system tray or menu bar icon",
             "tray_click_action_mini": "Open Mini Floating Monitor (Recommended)",
@@ -2359,6 +2362,8 @@
         }
     },
     "update_notification": {
+        "island_notice": "This build checks for upstream releases without installing them. The upstream app does not include Dynamic Island.",
+        "upstream_release": "View upstream release",
         "title": "Updating...",
         "message": "A new version is ready with optimizations and improvements. Current: v{{current}}",
         "ready": "Update Ready!",

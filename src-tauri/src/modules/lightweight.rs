@@ -137,6 +137,9 @@ pub fn exit_lightweight_mode(app: &AppHandle) -> Result<WebviewWindow, String> {
 
         #[cfg(target_os = "macos")]
         {
+            // A quiet login defers the island until the first explicit open.
+            crate::modules::island::install(app);
+            crate::modules::island::return_console();
             app.set_activation_policy(tauri::ActivationPolicy::Regular)
                 .unwrap_or(());
         }
@@ -395,6 +398,8 @@ fn release_main_window(app: &AppHandle, save_state: bool) -> Result<(), String> 
                 let _ = app.save_window_state(StateFlags::all().difference(StateFlags::VISIBLE));
             }
 
+            #[cfg(target_os = "macos")]
+            crate::modules::island::return_console();
             let _ = window.destroy();
 
             // 3. macOS 切换为附属模式，避免在 Dock 栏残留

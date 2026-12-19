@@ -1,0 +1,7 @@
+{
+  "productName": "Antigravity Island",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

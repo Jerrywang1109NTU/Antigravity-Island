@@ -11,6 +11,8 @@ pub mod device;
 pub mod hub_version;
 pub mod i18n;
 pub mod integration;
+#[cfg(target_os = "macos")]
+pub mod island;
 pub mod lightweight;
 pub mod log_bridge;
 pub mod logger;

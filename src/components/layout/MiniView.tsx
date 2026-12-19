@@ -8,7 +8,8 @@ import {
 import { Gemini } from '@lobehub/icons';
 import { useViewStore } from '../../stores/useViewStore';
 import { useAccountStore } from '../../stores/useAccountStore';
-import { isTauri } from '../../utils/env';
+import { isMac, isTauri } from '../../utils/env';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { useTranslation } from 'react-i18next';
@@ -131,6 +132,39 @@ export default function MiniView() {
     const [copied, setCopied] = useState(false);
     // 默认是不停留的（Popover 模式），只有用户显式点击图钉才保持常驻悬浮
     const [isPinned, setIsPinned] = useState(false);
+    // 在 macOS 确认窗口独立显示之前，让 AppKit 管理位置和层级。
+    const [standalone, setStandalone] = useState(() => !(isTauri() && isMac()));
+
+    useEffect(() => {
+        if (!isTauri() || !isMac()) return;
+        let disposed = false;
+        let receivedEvent = false;
+        let unlisten: UnlistenFn | undefined;
+
+        const syncAttachment = async () => {
+            const stop = await listen<boolean>('tray://show-mini-view', ({ payload }) => {
+                if (disposed) return;
+                receivedEvent = true;
+                setStandalone(!payload);
+                // Moving an existing WKWebView between panels may not fire window.focus.
+                if (payload) {
+                    void fetchAccounts(true);
+                    void fetchCurrentAccount();
+                }
+            });
+            if (disposed) return stop();
+            unlisten = stop;
+
+            // 订阅后再查询，避免漏掉挂载期间的切换或用旧查询结果覆盖新事件。
+            const attached = await invoke<boolean>('is_island_attached');
+            if (!disposed && !receivedEvent) setStandalone(!attached);
+        };
+        syncAttachment().catch(error => console.warn('Failed to sync Mini attachment:', error));
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, [fetchAccounts, fetchCurrentAccount]);
 
     // 默认定位到活跃客户端 Tab，优先 classic/ide/agy/acp，绝不落入 pool
     const [activeTab, setActiveTab] = useState<MiniTab>(() => {
@@ -276,12 +310,12 @@ export default function MiniView() {
         }
     }, []);
 
-    // 保持迷你窗口置顶状态与图钉同步
+    // 独立窗口跟随图钉置顶；内嵌时图钉只控制自动收起。
     useEffect(() => {
-        if (isTauri()) {
+        if (isTauri() && standalone) {
             getCurrentWindow().setAlwaysOnTop(isPinned).catch(() => {});
         }
-    }, [isPinned]);
+    }, [isPinned, standalone]);
 
     // 支持 ESC 快捷键一键收起迷你悬浮窗至托盘
     useEffect(() => {
@@ -302,7 +336,6 @@ export default function MiniView() {
         if (isTauri()) {
             try {
                 await invoke('set_mini_view_pinned', { pinned: next });
-                await getCurrentWindow().setAlwaysOnTop(next);
             } catch (e) {
                 console.error('Failed to toggle pin always-on-top:', e);
             }
@@ -629,6 +662,16 @@ export default function MiniView() {
         },
     ];
 
+    const dragRegion = standalone ? {
+        'data-tauri-drag-region': true,
+        onMouseDown: (e: React.MouseEvent<HTMLDivElement>) => {
+            const target = e.target as HTMLElement;
+            if (target.closest('button, a, input, select, textarea, [data-no-drag="true"]')) return;
+            if (isTauri()) getCurrentWindow().startDragging().catch(() => {});
+        },
+    } : {};
+    const noDrag = standalone ? 'false' : undefined;
+
     return (
         <div className={clsx(
             "w-full h-full flex flex-col bg-white/95 dark:bg-[#15161a]/95 backdrop-blur-2xl rounded-2xl border border-gray-200/80 dark:border-white/[0.12] overflow-hidden select-none",
@@ -637,21 +680,12 @@ export default function MiniView() {
             {/* 1. 顶栏：macOS 风格分段 Tab 与快捷工具 */}
             <div
                 className="flex-none flex items-center justify-between pl-2 pr-3 py-1.5 bg-gray-50/80 dark:bg-white/[0.03] rounded-t-2xl border-b border-gray-100 dark:border-white/[0.06] select-none cursor-default"
-                data-tauri-drag-region
-                onMouseDown={(e) => {
-                    const target = e.target as HTMLElement;
-                    if (target.closest('button, a, input, select, textarea, [data-no-drag="true"]')) {
-                        return;
-                    }
-                    if (isTauri()) {
-                        getCurrentWindow().startDragging().catch(() => {});
-                    }
-                }}
+                {...dragRegion}
             >
                 {/* 3 应用客户端 Tab + 全池胶囊 */}
                 <div
                     className="flex min-w-0 items-center bg-black/[0.04] dark:bg-white/[0.07] p-0.5 rounded-xl gap-0.5"
-                    data-tauri-drag-region="false"
+                    data-tauri-drag-region={noDrag}
                     onMouseDown={(e) => e.stopPropagation()}
                 >
                     {tabs.map((tab) => {
@@ -662,7 +696,7 @@ export default function MiniView() {
                             <button
                                 key={tab.key}
                                 type="button"
-                                data-tauri-drag-region="false"
+                                data-tauri-drag-region={noDrag}
                                 onMouseDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
                                     e.stopPropagation();
@@ -698,25 +732,20 @@ export default function MiniView() {
 
                 {/* 居中透明拖拽区：按住可拖动整个悬浮窗 */}
                 <div
-                    className="flex-1 h-full min-w-[12px] cursor-move"
-                    data-tauri-drag-region
-                    onMouseDown={(e) => {
-                        e.preventDefault();
-                        if (isTauri()) {
-                            getCurrentWindow().startDragging().catch(() => {});
-                        }
-                    }}
+                    className={clsx("flex-1 h-full min-w-[12px]", standalone && "cursor-move")}
+                    data-tauri-drag-region={standalone || undefined}
+                    onMouseDown={standalone ? (e) => e.preventDefault() : undefined}
                 />
 
                 {/* 右侧核心操作：刷新 / 图钉固定 / 关闭收起 */}
                 <div
                     className="flex items-center gap-0.5 shrink-0"
-                    data-tauri-drag-region="false"
+                    data-tauri-drag-region={noDrag}
                     onMouseDown={(e) => e.stopPropagation()}
                 >
                     <button
                         type="button"
-                        data-tauri-drag-region="false"
+                        data-tauri-drag-region={noDrag}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={handleRefresh}
                         className="p-1 rounded-lg text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.08] transition-colors cursor-pointer outline-none focus:outline-none focus:ring-0 focus-visible:ring-0"
@@ -726,7 +755,7 @@ export default function MiniView() {
                     </button>
                     <button
                         type="button"
-                        data-tauri-drag-region="false"
+                        data-tauri-drag-region={noDrag}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={handleTogglePin}
                         className={clsx(
@@ -741,7 +770,7 @@ export default function MiniView() {
                     </button>
                     <button
                         type="button"
-                        data-tauri-drag-region="false"
+                        data-tauri-drag-region={noDrag}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={handleClose}
                         className="p-1 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.08] transition-colors cursor-pointer outline-none focus:outline-none focus:ring-0 focus-visible:ring-0"
@@ -1061,16 +1090,7 @@ export default function MiniView() {
                 {/* 3. 底部托盘综合控制栏：Lemon 经典布局（左侧微型轻量开关、中间打开控制台主按钮、右侧退出应用） */}
                 <div
                     className="flex-none h-10 bg-gray-50/95 dark:bg-black/40 rounded-b-2xl flex items-center justify-between px-3 text-[11px] text-gray-500 dark:text-gray-400 border-t border-gray-100 dark:border-white/[0.06] select-none cursor-default"
-                    data-tauri-drag-region
-                    onMouseDown={(e) => {
-                        const target = e.target as HTMLElement;
-                        if (target.closest('button, a, input, select, textarea, [data-no-drag="true"]')) {
-                            return;
-                        }
-                        if (isTauri()) {
-                            getCurrentWindow().startDragging().catch(() => {});
-                        }
-                    }}
+                    {...dragRegion}
                 >
                     {/* 左侧：托盘轻量模式开关 (退出时释放内存) */}
                     <div

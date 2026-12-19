@@ -9,13 +9,14 @@ import HelpTooltip from '../components/common/HelpTooltip';
 import { showToast } from '../components/common/ToastContainer';
 import { copyToClipboard } from '../utils/clipboard';
 import { cn } from '../utils/cn';
+import IslandSetting from '../components/settings/IslandSetting';
 import QuotaProtection from '../components/settings/QuotaProtection';
 import SmartWarmup from '../components/settings/SmartWarmup';
 import ClassicAutoSwitch from '../components/settings/ClassicAutoSwitch';
 import { useDebugConsole } from '../stores/useDebugConsole';
 
 import { useTranslation } from 'react-i18next';
-import { isTauri } from '../utils/env';
+import { isMac, isTauri } from '../utils/env';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { emit } from '@tauri-apps/api/event';
 
@@ -139,6 +140,7 @@ function Settings() {
         channel?: 'stable' | 'beta';
     } | null>(null);
 
+    const islandBuild = isTauri() && isMac();
     // Homebrew Cask state
     const [isBrewInstalled, setIsBrewInstalled] = useState(false);
     const [isBrewUpgrading, setIsBrewUpgrading] = useState(false);
@@ -234,8 +236,8 @@ function Settings() {
             });
         }
 
-        // 检测是否通过 Homebrew Cask 安装 (仅 Tauri 环境)
-        if (isTauri()) {
+        // Homebrew manages the upstream application, not the island build.
+        if (isTauri() && !islandBuild) {
             invoke<boolean>('check_homebrew_installation')
                 .then(installed => setIsBrewInstalled(installed))
                 .catch(err => console.error('Failed to check Homebrew installation:', err));
@@ -551,6 +553,16 @@ function Settings() {
 
     const handleConfirmUpdate = async () => {
         setIsUpdateConfirmOpen(false);
+        if (islandBuild) {
+            if (!updateInfo?.downloadUrl) return;
+            try {
+                const { openUrl } = await import('@tauri-apps/plugin-opener');
+                await openUrl(updateInfo.downloadUrl);
+            } catch {
+                window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer');
+            }
+            return;
+        }
         // If installed via Homebrew, user didn't choose native update, and updating to a stable release, use Homebrew upgrade.
         // For Beta updates or when user switches to native update, use native auto-updater because Homebrew Cask only tracks stable.
         const shouldUseBrew = isBrewInstalled && !preferNativeUpdate && updateInfo?.channel !== 'beta';
@@ -854,7 +866,7 @@ function Settings() {
                                 <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-base-200 rounded-lg border border-gray-100 dark:border-base-300">
                                     <div>
                                         <div className="font-medium text-gray-900 dark:text-base-content">{t('settings.general.auto_check_update')}</div>
-                                        <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{t('settings.general.auto_check_update_desc')}</p>
+                                        <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">{t(islandBuild ? 'update_notification.island_notice' : 'settings.general.auto_check_update_desc')}</p>
                                     </div>
                                     <label className="relative inline-flex items-center cursor-pointer">
                                         <input
@@ -973,6 +985,8 @@ function Settings() {
                                     </div>
                                 </div>
                             </>
+
+                            {islandBuild && <IslandSetting />}
 
                             {/* 轻量模式 (释放内存) */}
                             {isTauri() && (
@@ -2368,6 +2382,11 @@ function Settings() {
                                                             </span>
                                                         )}
                                                     </div>
+                                                    {islandBuild && (
+                                                        <p className="text-xs text-gray-600 dark:text-gray-400">
+                                                            {t('update_notification.island_notice')}
+                                                        </p>
+                                                    )}
                                                     <div className="flex items-center gap-2 flex-wrap justify-center">
                                                         {isBrewInstalled && !preferNativeUpdate && updateInfo.channel !== 'beta' ? (
                                                             <button
@@ -2385,7 +2404,7 @@ function Settings() {
                                                                 )}
                                                             </button>
                                                         ) : (
-                                                            isTauri() && (
+                                                            isTauri() && !islandBuild && (
                                                                 <button
                                                                     onClick={handleConfirmUpdate}
                                                                     className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
@@ -2397,11 +2416,15 @@ function Settings() {
                                                         )}
                                                         <a
                                                             href={updateInfo.downloadUrl}
+                                                            onClick={islandBuild ? (event) => {
+                                                                event.preventDefault();
+                                                                void handleConfirmUpdate();
+                                                            } : undefined}
                                                             target="_blank"
                                                             rel="noreferrer"
                                                             className="px-4 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-base-200 dark:hover:bg-base-300 text-gray-700 dark:text-gray-200 text-sm rounded-lg transition-colors flex items-center gap-1.5 border border-gray-200 dark:border-base-300"
                                                         >
-                                                            {t('settings.about.download_update')}
+                                                            {t(islandBuild ? 'update_notification.upstream_release' : 'settings.about.download_update')}
                                                             <ExternalLink className="w-3.5 h-3.5" />
                                                         </a>
                                                     </div>
@@ -2572,14 +2595,14 @@ function Settings() {
                     isOpen={isUpdateConfirmOpen}
                     title={t('settings.about.update_dialog_title', { defaultValue: '发现新版本可用' })}
                     type="confirm"
-                    confirmText={t('settings.about.upgrade_now_btn', { defaultValue: '立即下载并自动更新' })}
+                    confirmText={islandBuild ? t('update_notification.upstream_release') : t('settings.about.upgrade_now_btn', { defaultValue: '立即下载并自动更新' })}
                     cancelText={t('common.cancel', { defaultValue: '稍后再说' })}
                     onConfirm={handleConfirmUpdate}
                     onCancel={() => setIsUpdateConfirmOpen(false)}
                 >
                     <div className="space-y-3 py-1 text-sm text-gray-700 dark:text-gray-300">
                         <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
-                            {t('settings.about.update_confirm_desc', {
+                            {islandBuild ? t('update_notification.island_notice') : t('settings.about.update_confirm_desc', {
                                 defaultValue: '检测到最新版本，点击“立即下载并自动更新”将直接启动自动下载并在准备就绪后覆盖安装生效。',
                             })}
                         </p>

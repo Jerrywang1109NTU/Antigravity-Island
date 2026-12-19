@@ -4,7 +4,7 @@ import { request as invoke } from '../utils/request';
 import { useTranslation } from 'react-i18next';
 import { Update, check as tauriCheck } from '@tauri-apps/plugin-updater';
 import { relaunch as tauriRelaunch } from '@tauri-apps/plugin-process';
-import { isTauri } from '../utils/env';
+import { isMac, isTauri } from '../utils/env';
 import { showToast } from './common/ToastContainer';
 
 interface UpdateInfo {
@@ -32,6 +32,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
   manualTriggerSeq = 0,
 }) => {
   const { t } = useTranslation();
+  const islandBuild = isTauri() && isMac();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isVisible, setIsVisible] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -87,6 +88,14 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         return;
       }
 
+      // Both stable and beta feeds deliver upstream bundles without the island.
+      // Stop before either the native updater or the Homebrew path can replace this build.
+      if (islandBuild) {
+        setUpdateState('manual');
+        setTimeout(() => setIsVisible(true), 100);
+        return;
+      }
+
       // Check if Linux and not AppImage (e.g. RPM or DEB packages).
       // Tauri updater only supports AppImage on Linux.
       if (navigator.userAgent.toLowerCase().includes('linux')) {
@@ -112,6 +121,11 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
       await startNativeDownload(info);
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
+      if (islandBuild) {
+        showToast(`${t('settings.about.update_check_failed')}: ${errorMsg}`, 'error');
+        onClose();
+        return;
+      }
       console.error('Auto update failed:', errorMsg);
       setUpdateState('error');
       showToast(`${t('update_notification.toast.failed')}: ${errorMsg}`, 'error');
@@ -259,7 +273,7 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                 <h3 className="font-bold text-gray-800 dark:text-white leading-tight">
                   {updateState === 'ready' || updateState === 'brew_done'
                     ? t('update_notification.ready')
-                    : t('update_notification.title')}
+                    : t(islandBuild ? 'settings.about.update_dialog_title' : 'update_notification.title')}
                 </h3>
                 {updateInfo && (
                   <div className="flex items-center gap-1.5 mt-0.5">
@@ -301,7 +315,8 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
               {updateState === 'brew_upgrading' && t('settings.about.brew_upgrading', { defaultValue: 'Updating via Homebrew Cask...' })}
               {updateState === 'brew_done' && t('settings.about.brew_upgrade_success')}
               {updateState === 'error' && `${t('update_notification.toast.failed')}`}
-              {updateState === 'manual' && (
+              {updateState === 'manual' && islandBuild && t('update_notification.island_notice')}
+              {updateState === 'manual' && !islandBuild && (
                 navigator.language.startsWith('zh')
                   ? '检测到您当前运行的不是 AppImage 格式，自动更新仅支持 AppImage。请点击下方按钮手动下载更新。'
                   : 'We detected that you are not running the AppImage version. Auto-updates are only supported for AppImage. Please download the update manually.'
@@ -444,7 +459,11 @@ export const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                   active:scale-[0.98]
                 "
               >
-                <span>{navigator.language.startsWith('zh') ? '手动下载' : 'Download Manually'}</span>
+                <span>
+                  {islandBuild
+                    ? t('update_notification.upstream_release')
+                    : navigator.language.startsWith('zh') ? '手动下载' : 'Download Manually'}
+                </span>
               </button>
               <button
                 onClick={handleClose}
