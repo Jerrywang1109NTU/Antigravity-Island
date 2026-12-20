@@ -1,5 +1,9 @@
 # 📝 Changelog
 
+## island-5.0.7-preview.1
+
+Independent macOS preview by [Jerrywang1109NTU](https://github.com/Jerrywang1109NTU) based on [Antigravity Tools v5.0.7](https://github.com/lbjlaq/Antigravity-Manager/releases/tag/v5.0.7). Adds quota previews at the notch, embedded Mini and console views, keyboard navigation and temporary file staging. The Apple silicon disk image requires macOS 14 or newer and is not notarized.
+
 > Complete version history for Antigravity Tools. Return to project home at [README.md](README.md).
 
 *   **Version History**:

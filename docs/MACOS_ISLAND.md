@@ -2,6 +2,8 @@
 
 这个分支基于 [Antigravity Tools v5.0.7](https://github.com/lbjlaq/Antigravity-Manager/releases/tag/v5.0.7)，将 Mini 和完整控制台放在 Mac 屏幕顶部。灵动岛由 SwiftUI 和 AppKit 实现，所有业务页面和操作都来自 Antigravity。应用可以独立运行。
 
+[下载 Apple 芯片版本](https://github.com/Jerrywang1109NTU/Antigravity-Island/releases/tag/island-5.0.7-preview.1) · [分享海报](island/share-zh.png)
+
 ## 启动
 
 1. 从菜单栏或 Mini 面板彻底退出原版 Antigravity Tools。红色关闭按钮通常只隐藏控制台。Antigravity Island 和 NotchPilot 各自独立，都使用刘海正中区域。建议按需分别运行，避免入口重叠。
@@ -31,8 +33,8 @@
 需要 macOS 14 或以上、Xcode 及 macOS SDK、CMake、Rust stable 和 Node.js 20.19+ 或 22.12+。在 macOS 上运行以下命令。
 
 ```sh
-git clone --branch macos-dynamic-island https://github.com/Jerrywang1109NTU/Antigravity-Manager.git
-cd Antigravity-Manager
+git clone --branch macos-dynamic-island https://github.com/Jerrywang1109NTU/Antigravity-Island.git
+cd Antigravity-Island
 npm ci
 npm run build
 (cd src-tauri && cargo build --release --locked --bins)
@@ -40,6 +42,19 @@ npm run build
 ```
 
 生成的 `src-tauri/target/release/bundle/macos/Antigravity Island.app` 采用本机临时签名，未进行 Apple 公证。源代码和改动沿用 [CC BY-NC-SA 4.0](../LICENSE)。
+
+### 制作 DMG
+
+用上面的命令生成应用包后，在仓库根目录运行以下命令。磁盘映像会放入临时目录。公开分发时建议在构建前设置 Rust 和 C/C++ 的路径映射，避免编译诊断信息包含本机用户名。
+
+```sh
+out="$(mktemp -d)"
+python3 -m venv "$out/env"
+"$out/env/bin/python" -m pip install 'dmgbuild==2.0.0'
+"$out/env/bin/dmgbuild" -s src-tauri/macos/dmg-settings.py "Antigravity Island" "$out/Antigravity-Island.dmg"
+hdiutil verify "$out/Antigravity-Island.dmg"
+shasum -a 256 "$out/Antigravity-Island.dmg"
+```
 
 ## 实现与验证
 

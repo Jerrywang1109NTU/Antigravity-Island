@@ -17,6 +17,7 @@ fi
 ./node_modules/.bin/tauri bundle "${opts[@]}"
 app="src-tauri/target/$profile/bundle/macos/$name.app"
 cp LICENSE "$app/Contents/Resources/LICENSE-Antigravity.txt"
+cp src-tauri/macos/NOTICE.txt "$app/Contents/Resources/NOTICE-Island.txt"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 printf '%s\n' "$app"

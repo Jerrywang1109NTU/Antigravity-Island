@@ -1,5 +1,9 @@
 # 📝 更新日志 (Changelog)
 
+## island-5.0.7-preview.1
+
+[Jerrywang1109NTU](https://github.com/Jerrywang1109NTU) 的独立 macOS 预览版。在 [Antigravity Tools v5.0.7](https://github.com/lbjlaq/Antigravity-Manager/releases/tag/v5.0.7) 的基础上，增加刘海额度预览、内嵌 Mini 和控制台、键盘操作及文件暂存。提供 Apple 芯片 DMG，最低系统为 macOS 14，未经 Apple 公证。
+
 > 完整版本历史记录。返回项目主页请查看 [README_ZH.md](README_ZH.md) | [English Changelog](CHANGELOG_EN.md)。
 
 *   **版本演进**:

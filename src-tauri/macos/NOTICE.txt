@@ -1,0 +1,16 @@
+Antigravity Island for macOS
+Community adaptation by Jerrywang1109NTU
+https://github.com/Jerrywang1109NTU/Antigravity-Island
+
+Based on Antigravity Tools v5.0.7 by lbjlaq and contributors.
+Copyright © 2024-2026 Antigravity Team.
+https://github.com/lbjlaq/Antigravity-Manager/releases/tag/v5.0.7
+
+Changes include a native SwiftUI and AppKit notch panel for Mini and the
+console, keyboard and drag interactions, and macOS packaging. This fork
+is independent of the upstream team and is not endorsed by Google or Apple.
+
+Antigravity Tools and these adaptations are shared under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+See LICENSE-Antigravity.txt. Third-party components retain their own licenses.
