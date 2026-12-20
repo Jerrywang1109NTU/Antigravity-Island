@@ -22,6 +22,7 @@ extern "C" {
         window: *mut c_void,
         refresh: extern "C" fn(),
         pinned: extern "C" fn() -> bool,
+        set_pinned: extern "C" fn(bool),
         docked: extern "C" fn(bool),
         detach: extern "C" fn(),
     ) -> bool;
@@ -41,6 +42,15 @@ extern "C" fn refresh() {
 
 extern "C" fn pinned() -> bool {
     tray::is_mini_view_pinned()
+}
+
+// Swift owns the island's lifetime. Mirror native pin changes and explicit
+// dismissal to the existing Mini control, including while its WebView is hidden.
+extern "C" fn set_pinned(value: bool) {
+    tray::set_mini_view_pinned(value);
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to("mini", "island://pin-changed", value);
+    }
 }
 
 extern "C" fn docked(value: bool) {
@@ -110,7 +120,7 @@ pub fn install(app: &AppHandle) -> bool {
     if APP.set(app.clone()).is_err() {
         return false;
     }
-    let enabled = unsafe { ag_install(ns_window, refresh, pinned, docked, detach) };
+    let enabled = unsafe { ag_install(ns_window, refresh, pinned, set_pinned, docked, detach) };
     ENABLED.store(enabled, Ordering::Release);
     tray::update_tray_menus(app);
     enabled
@@ -154,5 +164,22 @@ pub async fn island_preference(app: AppHandle, enabled: Option<bool>) -> Result<
     match rx.await.map_err(|e| e.to_string())? {
         actual if actual == value => Ok(actual),
         _ => Err("Could not attach the Antigravity Mini WebView".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_pin_and_mini_use_the_same_state() {
+        let original = pinned();
+        set_pinned(true);
+        assert!(tray::is_mini_view_pinned());
+        tray::set_mini_view_pinned(false);
+        assert!(!pinned());
+        set_pinned(false);
+        assert!(!tray::is_mini_view_pinned());
+        set_pinned(original);
     }
 }

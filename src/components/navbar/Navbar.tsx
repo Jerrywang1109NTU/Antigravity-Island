@@ -13,7 +13,9 @@ import type { NavItem } from './constants';
  * 职责: 只负责布局 and 状态管理,不处理响应式细节
  * 响应式逻辑由各个子组件独立处理
  */
-function Navbar({ docked = false }: { docked?: boolean }) {
+function Navbar({ docked = false }: { docked?: boolean | null }) {
+    // Keep the inset suppressed during the initial attachment query.
+    const standalone = docked === false;
     const { t } = useTranslation();
     const { config, updateLanguage, updateTheme } = useConfigStore();
 
@@ -84,10 +86,10 @@ function Navbar({ docked = false }: { docked?: boolean }) {
     return (
         <header
             style={{ position: 'sticky', top: 0, zIndex: 50 }}
-            className={`${docked ? '' : 'pt-9 '}transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300`}
+            className={`${standalone ? 'pt-9 ' : ''}transition-all duration-200 bg-[#FAFBFC] dark:bg-base-300`}
         >
             {/* 窗口拖拽区域 - Tauri 专用 */}
-            {isTauri() && !docked && (
+            {isTauri() && standalone && (
                 <div
                     className="absolute top-9 left-0 right-0 h-16"
                     style={{ zIndex: 5, backgroundColor: 'rgba(0,0,0,0.001)' }}
@@ -105,7 +107,7 @@ function Navbar({ docked = false }: { docked?: boolean }) {
 
                     {/* 导航菜单 - 自己处理响应式 */}
                     <div className="flex-1 flex justify-center">
-                        <NavMenu navItems={navItems} />
+                        <NavMenu navItems={navItems} docked={docked === true} />
                     </div>
 
                     {/* 设置按钮 - 自己处理响应式 */}

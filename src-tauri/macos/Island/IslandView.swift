@@ -9,23 +9,18 @@ struct IslandView: View {
 
     private var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
     private var open: Bool { host.state == .full }
-    private var peeking: Bool { host.state == .expanded }
-    private var reveal: Bool { peeking && host.hoveredZone != .none }
     private var width: CGFloat { host.notchSize.width + host.sideZone * 2 }
-    private var size: CGSize {
-        if open { return host.openSize }
-        return CGSize(width: width + (peeking ? 24 : 0),
-                      height: host.notchSize.height + (reveal ? 32 : peeking ? 12 : 2))
-    }
 
     var body: some View {
+        let size = host.visibleSize
         let outline = IslandOutline(flare: open ? 10 : 5, radius: open ? 26 : 13)
-        let motion: Animation = reduceMotion ? .easeOut(duration: 0.12)
-            : .spring(response: 0.33, dampingFraction: 0.89)
         ZStack(alignment: .top) {
             if open {
                 VStack(spacing: 0) {
                     header
+                    if !host.stagedFiles.isEmpty {
+                        IslandFileStrip(urls: host.stagedFiles, chinese: chinese, clear: host.clearStagedFiles)
+                    }
                     AntigravityContent()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
@@ -35,7 +30,13 @@ struct IslandView: View {
                 .frame(width: host.openSize.width, height: host.openSize.height)
                 .transition(.opacity)
             } else {
-                compact.transition(.opacity)
+                compact
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Antigravity Island"))
+                    .accessibilityValue(Text(host.summary))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { host.showMini() }
+                    .transition(.opacity)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
@@ -43,7 +44,8 @@ struct IslandView: View {
         .background(Color.black)
         .clipShape(outline)
         .overlay(outline.stroke(.white.opacity(open ? 0.10 : 0), lineWidth: 1).allowsHitTesting(false))
-        .animation(motion, value: size)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.87), value: host.state)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.9), value: host.revealing)
         .frame(width: host.openSize.width, height: host.openSize.height, alignment: .top)
     }
 
@@ -59,9 +61,10 @@ struct IslandView: View {
                     .offset(x: -2)
             }
             .frame(width: width, height: host.notchSize.height)
-            if reveal {
+            if host.revealing {
                 detail
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .font(.system(size: 12, weight: .medium))
                     .frame(height: 24)
                     .transition(.opacity)
@@ -80,21 +83,26 @@ struct IslandView: View {
             }
             .frame(width: flank, alignment: .leading)
             Spacer().frame(width: host.notchSize.width)
-            HStack(spacing: 8) {
-                if !host.showingConsole || flank > 150 {
-                    quotaStrip(labels: flank >= (host.showingConsole ? 224 : 120))
+            HStack(spacing: 6) {
+                if host.draggingFiles {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .foregroundStyle(blue)
+                } else if !host.showingConsole || flank >= 170 {
+                    quotaStrip(labels: flank >= (host.showingConsole ? 260 : 120))
                 }
+                // Mini already has its own pin and close buttons.
                 if host.showingConsole {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 1) {
                         action("arrow.down.right.and.arrow.up.left", chinese ? "缩回 Mini" : "Back to Mini") {
                             host.showMini()
                         }
                         action("arrow.up.right.square", chinese ? "在独立窗口打开" : "Open in a separate window") {
                             host.detachConsole()
                         }
-                        action("chevron.up", chinese ? "收起" : "Collapse") {
-                            host.dismiss()
-                        }
+                        action(host.isPinned ? "pin.fill" : "pin",
+                               host.isPinned ? (chinese ? "取消固定" : "Unpin") : (chinese ? "固定面板" : "Pin panel"),
+                               selected: host.isPinned, perform: host.togglePin)
+                        action("chevron.up", chinese ? "收起  Esc" : "Collapse  Esc", perform: host.dismiss)
                     }
                 }
             }
@@ -105,11 +113,13 @@ struct IslandView: View {
         .padding(.horizontal, 30)
     }
 
-    private func action(_ symbol: String, _ title: String, perform: @escaping () -> Void) -> some View {
+    private func action(_ symbol: String, _ title: String, selected: Bool = false, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .frame(width: 27, height: 25)
+                .rotationEffect(.degrees(symbol == "pin" ? 30 : 0))
+                .frame(width: 27, height: 27)
+                .background(Capsule().fill(blue.opacity(selected ? 0.22 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(IslandActionStyle())
@@ -146,7 +156,10 @@ struct IslandView: View {
 
     @ViewBuilder private var detail: some View {
         let left = host.hoveredZone == .left
-        if restricted {
+        if host.draggingFiles {
+            Label(chinese ? "松开以暂存文件" : "Release to hold files temporarily",
+                  systemImage: "tray.and.arrow.down.fill").foregroundStyle(blue)
+        } else if restricted {
             Text(restriction).foregroundStyle(amber)
         } else if let n = quota(left ? "C:" : "G:") {
             HStack(spacing: 7) {
@@ -210,6 +223,7 @@ private struct IslandActionStyle: ButtonStyle {
     private struct ActionLabel: View {
         let configuration: ButtonStyleConfiguration
         @State private var hovered = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             configuration.label
@@ -217,6 +231,7 @@ private struct IslandActionStyle: ButtonStyle {
                 .background(.white.opacity(configuration.isPressed ? 0.22 : hovered ? 0.13 : 0),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .onHover { hovered = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         }
     }
 }

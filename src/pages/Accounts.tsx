@@ -47,7 +47,8 @@ import { isTauri } from "../utils/env";
 import { request as invoke } from "../utils/request";
 import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
-import { useLocation } from "react-router-dom";
+import { useLocation, useOutletContext } from "react-router-dom";
+import { islandEditing, islandEscape, islandFind, islandLayerOpen } from "../utils/islandKeys";
 
 type FilterType = "all" | "pro" | "plus" | "ultra" | "enterprise" | "free" | "abnormal";
 type ViewMode = "list" | "grid";
@@ -111,6 +112,37 @@ function Accounts() {
   }, []);
   const [isSearchExpanded, setIsSearchExpanded] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+  const consoleDocked = useOutletContext<boolean>();
+  useEffect(() => {
+    if (!consoleDocked) return;
+    const handleSearch = (event: KeyboardEvent) => {
+      if ((!islandFind(event) && !islandEscape(event)) || islandLayerOpen()) return;
+      const focused = document.activeElement;
+      const inSearch = focused && (focused === desktopSearchRef.current || focused === searchInputRef.current);
+      if (!inSearch && islandEditing(event)) return;
+      if (islandFind(event)) {
+        event.preventDefault();
+        const desktop = desktopSearchRef.current;
+        const input = desktop?.getClientRects().length ? desktop : searchInputRef.current;
+        if (input) {
+          input.focus();
+          input.select();
+        } else {
+          setIsSearchExpanded(true);
+        }
+      } else if (searchQuery || inSearch || isSearchExpanded) {
+        event.preventDefault();
+        setSearchQuery('');
+        setIsSearchExpanded(false);
+        if (inSearch && focused instanceof HTMLElement) focused.blur();
+      }
+    };
+    // The layout's window listener only dismisses on an unhandled Escape.
+    document.addEventListener('keydown', handleSearch);
+    return () => document.removeEventListener('keydown', handleSearch);
+  }, [consoleDocked, searchQuery, isSearchExpanded]);
+
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('accounts_view_mode');
     return (saved === 'list' || saved === 'grid') ? saved : 'list';
@@ -923,6 +955,7 @@ function Accounts() {
         <div className="hidden lg:block flex-none w-36 xl:w-44 relative transition-all focus-within:w-48">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
+            ref={desktopSearchRef}
             type="text"
             placeholder={t('accounts.search_placeholder')}
             className="w-full pl-9 pr-4 py-2 bg-white dark:bg-base-100 text-sm text-gray-900 dark:text-base-content border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent placeholder:text-gray-400 dark:placeholder:text-gray-500"
@@ -935,10 +968,7 @@ function Accounts() {
         <div className="lg:hidden relative">
           {!isSearchExpanded ? (
             <button
-              onClick={() => {
-                setIsSearchExpanded(true);
-                setTimeout(() => searchInputRef.current?.focus(), 100);
-              }}
+              onClick={() => setIsSearchExpanded(true)}
               className="p-2 bg-gray-100 dark:bg-base-200 hover:bg-gray-200 dark:hover:bg-base-100 rounded-lg transition-colors"
               title={t('accounts.search_placeholder')}
             >
@@ -950,6 +980,7 @@ function Accounts() {
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
                 <input
                   ref={searchInputRef}
+                  autoFocus
                   type="text"
                   placeholder={t('accounts.search_placeholder')}
                   className="w-full pl-9 pr-4 py-2 bg-white dark:bg-base-100 text-sm text-gray-900 dark:text-base-content border border-gray-200 dark:border-base-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent placeholder:text-gray-400 dark:placeholder:text-gray-500 shadow-lg"

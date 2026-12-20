@@ -1,10 +1,13 @@
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { islandEditing, islandLayerOpen, islandTabIndex } from '../../utils/islandKeys';
 import { NavigationDropdown } from './NavDropdowns';
 import { isActive, getCurrentNavItem, type NavItem } from './constants';
 import { useConfigStore } from '../../stores/useConfigStore';
 
 interface NavMenuProps {
     navItems: NavItem[];
+    docked: boolean;
 }
 
 /**
@@ -17,12 +20,26 @@ interface NavMenuProps {
  * - 375px - 480px: 图标+文字下拉
  * - < 375px: 图标下拉
  */
-export function NavMenu({ navItems }: NavMenuProps) {
+export function NavMenu({ navItems, docked }: NavMenuProps) {
+    const navigate = useNavigate();
     const location = useLocation();
     const { isMenuItemHidden } = useConfigStore();
 
     // 过滤隐藏的菜单项
     const visibleNavItems = navItems.filter(item => !isMenuItemHidden(item.path));
+
+    useEffect(() => {
+        if (!docked) return;
+        const switchPage = (event: KeyboardEvent) => {
+            const index = islandTabIndex(event);
+            if (index === null || !visibleNavItems[index] || islandEditing(event) || islandLayerOpen()) return;
+            event.preventDefault();
+            const path = visibleNavItems[index].path;
+            if (!isActive(location.pathname, path)) void navigate(path);
+        };
+        window.addEventListener('keydown', switchPage);
+        return () => window.removeEventListener('keydown', switchPage);
+    }, [docked, location.pathname, navigate, visibleNavItems]);
 
     return (
         <>

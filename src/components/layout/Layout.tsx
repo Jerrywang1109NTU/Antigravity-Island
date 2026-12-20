@@ -13,6 +13,7 @@ import { PedalBanner } from '../pedal/PedalBanner';
 import MiniView from './MiniView';
 import { useEffect, useRef, useState } from 'react';
 import { isMac, isTauri } from '../../utils/env';
+import { islandEditing, islandEscape, islandLayerOpen } from '../../utils/islandKeys';
 import { ensureFullViewState } from '../../utils/windowManager';
 import { getAccountTier } from '../../types/account';
 import { getGroupQuotaSummaries } from '../../utils/quotaDisplay';
@@ -50,6 +51,28 @@ function Layout() {
             unlisten?.();
         };
     }, []);
+
+    useEffect(() => {
+        if (consoleDocked !== true) return;
+        // A menu's own Escape handler can remove it before window bubbling.
+        // Record who owned the key at capture, then let controls cancel it.
+        let idleEscape: KeyboardEvent | null = null;
+        const capture = (event: KeyboardEvent) => {
+            idleEscape = islandEscape(event) && !islandEditing(event) && !islandLayerOpen() ? event : null;
+        };
+        const dismiss = (event: KeyboardEvent) => {
+            if (idleEscape !== event || event.defaultPrevented) return;
+            idleEscape = null;
+            event.preventDefault();
+            void invoke('hide_mini_view').catch(error => console.warn('Failed to dismiss island:', error));
+        };
+        window.addEventListener('keydown', capture, true);
+        window.addEventListener('keydown', dismiss);
+        return () => {
+            window.removeEventListener('keydown', capture, true);
+            window.removeEventListener('keydown', dismiss);
+        };
+    }, [consoleDocked]);
 
     // 蹬额度模式：账号状态变化或配额刷新时自动检测（基于配额关键指标指纹防抖防重入）
     useEffect(() => {
@@ -133,10 +156,10 @@ function Layout() {
             <BackgroundTaskRunner />
             <ToastContainer />
             <PedalNoticeModal />
-            <Navbar docked={consoleDocked !== false} />
+            <Navbar docked={consoleDocked} />
             <PedalBanner />
             <main className="flex-1 overflow-hidden flex flex-col relative">
-                <Outlet />
+                <Outlet context={consoleDocked === true} />
             </main>
         </div>
     );

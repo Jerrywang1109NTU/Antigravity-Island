@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
     Maximize2, RefreshCw, ShieldAlert, Tag, Users,
     Laptop, Code2, Terminal, Blocks, Mail, Gem, Diamond, Circle, HelpCircle,
@@ -9,6 +9,7 @@ import { Gemini } from '@lobehub/icons';
 import { useViewStore } from '../../stores/useViewStore';
 import { useAccountStore } from '../../stores/useAccountStore';
 import { isMac, isTauri } from '../../utils/env';
+import { islandEscape, islandFind, islandTabIndex } from '../../utils/islandKeys';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -129,11 +130,20 @@ export default function MiniView() {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [isSwitching, setIsSwitching] = useState(false);
     const [showAccountList, setShowAccountList] = useState(false);
+    // null means normal Mini UI. An empty query is an open, unfiltered search.
+    const [accountQuery, setAccountQuery] = useState<string | null>(null);
+    const searchInput = useRef<HTMLInputElement>(null);
+    const closeAccountList = useCallback(() => {
+        setShowAccountList(false);
+        setAccountQuery(null);
+    }, []);
     const [copied, setCopied] = useState(false);
     // 默认是不停留的（Popover 模式），只有用户显式点击图钉才保持常驻悬浮
     const [isPinned, setIsPinned] = useState(false);
     // 在 macOS 确认窗口独立显示之前，让 AppKit 管理位置和层级。
-    const [standalone, setStandalone] = useState(() => !(isTauri() && isMac()));
+    const [standalone, setStandalone] = useState<boolean | null>(() => isTauri() && isMac() ? null : true);
+    const attached = standalone === false;
+    const pinRevision = useRef(0);
 
     useEffect(() => {
         if (!isTauri() || !isMac()) return;
@@ -146,6 +156,8 @@ export default function MiniView() {
                 if (disposed) return;
                 receivedEvent = true;
                 setStandalone(!payload);
+                // A reused WebView must not expose a prior search on the next opening.
+                setAccountQuery(null);
                 // Moving an existing WKWebView between panels may not fire window.focus.
                 if (payload) {
                     void fetchAccounts(true);
@@ -303,11 +315,30 @@ export default function MiniView() {
     // 悬浮窗无需额外绑定重复监听器，彻底杜绝多窗口并发与卸载内存泄漏。
 
     useEffect(() => {
-        if (isTauri()) {
-            invoke<boolean>('is_mini_view_pinned')
-                .then((pinned) => setIsPinned(pinned))
-                .catch(() => {});
-        }
+        if (!isTauri()) return;
+        let disposed = false;
+        let unlisten: UnlistenFn | undefined;
+        const revision = pinRevision.current;
+        const syncPin = async () => {
+            // Mini is kept alive while the console or the native close control
+            // changes the pin. Neither an old read nor an old click may win.
+            if (isMac()) {
+                const stop = await listen<boolean>('island://pin-changed', ({ payload }) => {
+                    if (disposed) return;
+                    pinRevision.current++;
+                    setIsPinned(payload);
+                }).catch(() => undefined);
+                if (disposed) return stop?.();
+                unlisten = stop;
+            }
+            const pinned = await invoke<boolean>('is_mini_view_pinned');
+            if (!disposed && revision === pinRevision.current) setIsPinned(pinned);
+        };
+        syncPin().catch(error => console.warn('Failed to sync Mini pin:', error));
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
     }, []);
 
     // 独立窗口跟随图钉置顶；内嵌时图钉只控制自动收起。
@@ -317,26 +348,15 @@ export default function MiniView() {
         }
     }, [isPinned, standalone]);
 
-    // 支持 ESC 快捷键一键收起迷你悬浮窗至托盘
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                if (isTauri()) {
-                    invoke('hide_mini_view').catch(() => {});
-                }
-            }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, []);
-
     const handleTogglePin = async () => {
         const next = !isPinned;
+        const revision = ++pinRevision.current;
         setIsPinned(next);
         if (isTauri()) {
             try {
                 await invoke('set_mini_view_pinned', { pinned: next });
             } catch (e) {
+                if (revision === pinRevision.current) setIsPinned(!next);
                 console.error('Failed to toggle pin always-on-top:', e);
             }
         }
@@ -405,7 +425,7 @@ export default function MiniView() {
     const handleSwitchAccount = async (accountId: string) => {
         if (isSwitching || activeTab === 'pool') return;
         setIsSwitching(true);
-        setShowAccountList(false);
+        closeAccountList();
         try {
             await switchAccount(accountId, activeTab);
             await fetchAccounts();
@@ -624,7 +644,7 @@ export default function MiniView() {
         return { hasAccount: true, isHealthy };
     };
 
-    const tabs = [
+    const tabs = useMemo(() => [
         {
             key: 'classic' as const,
             label: t('accounts.client_classic', '经典款'),
@@ -660,8 +680,58 @@ export default function MiniView() {
             tooltip: t('dashboard.pool_matrix_view', '全账号池矩阵'),
             activeDot: 'bg-indigo-400',
         },
-    ];
+    ], [t]);
 
+    const selectTab = useCallback((tab: MiniTab) => {
+        setActiveTab(tab);
+        closeAccountList();
+    }, [closeAccountList]);
+
+    const listedAccounts = useMemo(() => {
+        const text = accountQuery?.trim().toLowerCase();
+        if (!text) return accounts;
+        return accounts.filter(account =>
+            [account.email, account.name, account.custom_label].some(field => field?.toLowerCase().includes(text))
+        );
+    }, [accounts, accountQuery]);
+
+    useEffect(() => {
+        if (!isTauri()) return;
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (attached) {
+                const index = islandTabIndex(event);
+                if (index !== null && tabs[index]) {
+                    event.preventDefault();
+                    selectTab(tabs[index].key);
+                    return;
+                }
+                if (activeTab !== 'pool' && islandFind(event)) {
+                    event.preventDefault();
+                    if (searchInput.current) {
+                        searchInput.current.focus();
+                        searchInput.current.select();
+                    } else {
+                        setAccountQuery('');
+                    }
+                    return;
+                }
+            }
+            if (!islandEscape(event)) return;
+            event.preventDefault();
+            if (attached && accountQuery) {
+                setAccountQuery('');
+                searchInput.current?.focus();
+            } else if (attached && (accountQuery !== null || showAccountList)) {
+                closeAccountList();
+            } else {
+                void invoke('hide_mini_view').catch(() => {});
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [attached, activeTab, tabs, selectTab, accountQuery, showAccountList, closeAccountList]);
+
+    const searchHint = attached ? `${t('accounts.search_placeholder')}  ⌘F` : undefined;
     const dragRegion = standalone ? {
         'data-tauri-drag-region': true,
         onMouseDown: (e: React.MouseEvent<HTMLDivElement>) => {
@@ -688,7 +758,7 @@ export default function MiniView() {
                     data-tauri-drag-region={noDrag}
                     onMouseDown={(e) => e.stopPropagation()}
                 >
-                    {tabs.map((tab) => {
+                    {tabs.map((tab, index) => {
                         const Icon = tab.icon;
                         const isActive = activeTab === tab.key;
                         const status = tab.key !== 'pool' ? getTabStatus(tab.key) : null;
@@ -700,10 +770,11 @@ export default function MiniView() {
                                 onMouseDown={(e) => e.stopPropagation()}
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    setActiveTab(tab.key);
-                                    setShowAccountList(false);
+                                    selectTab(tab.key);
                                 }}
-                                title={tab.tooltip}
+                                aria-pressed={isActive}
+                                aria-keyshortcuts={attached ? `Meta+${index + 1}` : undefined}
+                                title={attached ? `${tab.tooltip}  ⌘${index + 1}` : tab.tooltip}
                                 className={clsx(
                                     "relative flex min-w-0 items-center gap-0.5 px-0.5 py-0.5 rounded-lg text-[11px] transition-all cursor-pointer outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 select-none",
                                     isActive
@@ -758,6 +829,7 @@ export default function MiniView() {
                         data-tauri-drag-region={noDrag}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={handleTogglePin}
+                        aria-pressed={isPinned}
                         className={clsx(
                             "p-1 rounded-lg transition-colors cursor-pointer outline-none focus:outline-none focus:ring-0 focus-visible:ring-0",
                             isPinned
@@ -856,25 +928,45 @@ export default function MiniView() {
                             </div>
                         </div>
                     )
-                ) : showAccountList ? (
+                ) : showAccountList || accountQuery !== null ? (
                     /* 专属账号切换面板：不拉伸窗体，优雅列出所有账号 */
                     <div className="h-full flex flex-col space-y-2">
                         <div className="flex items-center justify-between pb-1 border-b border-gray-100 dark:border-white/5">
                             <span className="text-xs font-semibold text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
                                 <Shuffle className="w-3.5 h-3.5 text-blue-500" />
                                 <span>{t('dashboard.switch_account', '切换当前应用账号')}</span>
-                                <span className="text-[10px] text-gray-400 font-mono">({accounts.length})</span>
+                                <span className="text-[10px] text-gray-400 font-mono">({listedAccounts.length})</span>
                             </span>
                             <button
-                                onClick={() => setShowAccountList(false)}
+                                onClick={closeAccountList}
                                 className="text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-white px-2 py-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
                             >
                                 {t('common.close', '返回')}
                             </button>
                         </div>
 
+                        {accountQuery !== null && (
+                            <input
+                                ref={searchInput}
+                                autoFocus
+                                type="text"
+                                role="searchbox"
+                                autoComplete="off"
+                                spellCheck={false}
+                                aria-label={t('accounts.search_placeholder')}
+                                placeholder={t('accounts.search_placeholder')}
+                                value={accountQuery}
+                                onChange={event => setAccountQuery(event.target.value)}
+                                className="w-full select-text px-2.5 py-1.5 rounded-lg text-xs text-gray-800 dark:text-gray-100 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-white/10 outline-none focus:border-blue-400"
+                            />
+                        )}
                         <div className="flex-1 overflow-y-auto space-y-1 pr-0.5 scrollbar-thin max-h-[200px]">
-                            {accounts.map((acc) => {
+                            {accountQuery !== null && !listedAccounts.length && (
+                                <div role="status" className="text-center py-4 text-xs text-gray-400">
+                                    {t('monitor.details.no_matches', '未找到匹配项')}
+                                </div>
+                            )}
+                            {listedAccounts.map((acc) => {
                                 const isCurrent = acc.id === displayedAccount?.id;
                                 const accTier = getAccountTier(acc);
                                 const isHealthy = !acc.disabled && !isAccountAbnormal(acc);
@@ -953,6 +1045,7 @@ export default function MiniView() {
 
                         <button
                             onClick={() => setShowAccountList(true)}
+                            title={searchHint}
                             className="mt-1.5 px-3 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                         >
                             <span>{t('dashboard.go_switch_account', '为该应用指派账号')}</span>
@@ -1022,6 +1115,7 @@ export default function MiniView() {
                                 {/* 切换账号主按钮 */}
                                 <button
                                     onClick={() => setShowAccountList(true)}
+                                    title={searchHint}
                                     className="flex-1 flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white dark:bg-zinc-800/80 hover:bg-gray-50 dark:hover:bg-zinc-700/80 text-gray-700 dark:text-zinc-200 border border-gray-200/80 dark:border-white/10 shadow-xs transition-colors cursor-pointer"
                                 >
                                     <span className="flex items-center gap-1.5 truncate">

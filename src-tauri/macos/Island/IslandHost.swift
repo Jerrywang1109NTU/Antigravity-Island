@@ -32,11 +32,26 @@ private final class ContentLease {
 private final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    var nativeEscape: (() -> Void)?
+
+    // Focused WebViews must see the real key event first. Their own handlers
+    // unwind search, menus and dialogs before dismissing the whole island.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           attachedSheet == nil, NSApp.modalWindow == nil,
+           firstResponder == nil || firstResponder === self || firstResponder === contentView,
+           let nativeEscape {
+            if !event.isARepeat { nativeEscape() }
+            return
+        }
+        super.sendEvent(event)
+    }
 }
 
 /// Only this notch-sized target intercepts clicks when the island is at rest.
 /// A full transparent NSPanel with a custom hitTest would block windows below.
-private final class IslandButton: NSView {
+private final class IslandButton: IslandDropView {
     var press: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { _ = accessibilityPerformPress() }
@@ -58,6 +73,9 @@ final class IslandHost: ObservableObject {
     @Published private(set) var notchSize = CGSize(width: 210, height: 32)
     @Published private(set) var openSize = CGSize(width: 560, height: 416)
     @Published private(set) var showingConsole = false
+    @Published private(set) var isPinned = false
+    @Published private(set) var draggingFiles = false
+    @Published private(set) var stagedFiles: [URL] = []
     @Published var summary = ""
     let sideZone: CGFloat = 48
     private(set) var enabled = false
@@ -65,6 +83,7 @@ final class IslandHost: ObservableObject {
     private var console: ContentLease?
     private let refresh: () -> Void
     private let pinned: () -> Bool
+    private let setPinned: (Bool) -> Void
     private let docked: (Bool) -> Void
     private let detach: () -> Void
     private let panel = IslandPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
@@ -77,14 +96,18 @@ final class IslandHost: ObservableObject {
     private var lastInside: TimeInterval = 0
     private var holdUntil: TimeInterval = 0
     private var waitForExit = false
+    private var exitProbe: UUID?
+    private var probeStarted: TimeInterval = 0
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     init?(window: NSWindow, refresh: @escaping () -> Void, pinned: @escaping () -> Bool,
-          docked: @escaping (Bool) -> Void, detach: @escaping () -> Void) {
+          setPinned: @escaping (Bool) -> Void, docked: @escaping (Bool) -> Void,
+          detach: @escaping () -> Void) {
         guard let lease = ContentLease(window) else { return nil }
         self.mini = lease
         self.refresh = refresh
         self.pinned = pinned
+        self.setPinned = setPinned
         self.docked = docked
         self.detach = detach
         for p in [panel, target] {
@@ -100,11 +123,19 @@ final class IslandHost: ObservableObject {
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             p.ignoresMouseEvents = true
         }
-        let button = IslandButton()
+        panel.nativeEscape = { [weak self] in
+            if self?.state == .full { self?.dismiss() }
+        }
+        let button = IslandButton(frame: .zero)
         button.setAccessibilityElement(true)
         button.setAccessibilityRole(.button)
         button.setAccessibilityLabel("Antigravity Island")
-        button.press = { [weak self] in self?.showMini() }
+        button.press = { [weak self] in
+            guard let self, self.state != .full else { return }
+            self.showMini()
+        }
+        button.onDragHover = { [weak self] over in self?.dragHover(over) }
+        button.onDrop = { [weak self] urls in self?.stage(urls) ?? false }
         target.contentView = button
         updateScreen()
         let content = NSHostingView(rootView: IslandView(host: self).environmentObject(self))
@@ -133,7 +164,8 @@ final class IslandHost: ObservableObject {
         screenFrame = screen.frame
         let gap = (screen.auxiliaryTopRightArea?.minX ?? 0) - (screen.auxiliaryTopLeftArea?.maxX ?? 0)
         let height = screen.safeAreaInsets.top
-        notchSize = CGSize(width: gap > 0 && height > 0 ? gap : 210, height: height > 0 ? height : 32)
+        let measured = CGSize(width: gap > 0 && height > 0 ? gap : 210, height: height > 0 ? height : 32)
+        if notchSize != measured { notchSize = measured }
         resize()
         updateTarget()
     }
@@ -142,27 +174,40 @@ final class IslandHost: ObservableObject {
         let desired = showingConsole ? CGSize(width: 1100, height: 756)
                                      : CGSize(width: max(560, notchSize.width + 336), height: 416)
         let size = CGSize(width: min(desired.width, screenFrame.width - 16),
-                          height: min(desired.height, screenFrame.height - 24))
+                          height: min(desired.height + (stagedFiles.isEmpty ? 0 : 40), screenFrame.height - 24))
         if openSize != size { openSize = size }
         let frame = Self.anchored(size, on: screenFrame)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
+    // The rendering and the physical click/drag window must always agree.
+    // In full mode leave both sides of the camera available to the header.
+    var revealing: Bool { state == .expanded && (hoveredZone != .none || draggingFiles) }
+
+    var visibleSize: CGSize {
+        if state == .full { return openSize }
+        return CGSize(width: notchSize.width + 2 * sideZone + (state == .expanded ? 20 : 0),
+                      height: notchSize.height + (state == .expanded ? (revealing ? 36 : 12) : 2))
+    }
+
     private var hitFrame: NSRect {
-        let expanded = state == .expanded
-        let size = CGSize(width: notchSize.width + 2 * sideZone + (expanded ? 24 : 0),
-                          height: notchSize.height + (expanded ? (hoveredZone == .none ? 12 : 32) : 2))
-        return Self.anchored(size, on: screenFrame)
+        if state == .full { return Self.anchored(notchSize, on: screenFrame) }
+        return Self.anchored(visibleSize, on: screenFrame)
+    }
+
+    private var trigger: NSRect {
+        Self.anchored(CGSize(width: notchSize.width + 2 * sideZone + 12,
+                             height: notchSize.height + 10), on: screenFrame)
     }
 
     private func updateTarget() {
         panel.ignoresMouseEvents = !enabled || state != .full
-        target.ignoresMouseEvents = !enabled || state == .full
-        if target.ignoresMouseEvents {
-            target.orderOut(nil)
-        } else {
+        target.ignoresMouseEvents = !enabled
+        if !target.ignoresMouseEvents {
             if target.frame != hitFrame { target.setFrame(hitFrame, display: true) }
             if !target.isVisible { target.orderFrontRegardless() }
+        } else {
+            target.orderOut(nil)
         }
     }
 
@@ -194,46 +239,139 @@ final class IslandHost: ObservableObject {
 
     func pointer(_ point: NSPoint) {
         guard enabled, state != .full else { return }
-        let inside = hitFrame.insetBy(dx: -6, dy: -8).contains(point)
-        if !inside { waitForExit = false }
-        guard !waitForExit else { return }
         if state == .collapsed {
-            guard inside else { return }
+            guard trigger.contains(point) else { waitForExit = false; return }
+            guard !waitForExit else { return }
             state = .expanded
             startTimer()
             updateTarget()
         }
+
         let delta = point.x - screenFrame.midX
-        let zone: Zone = inside && abs(delta) >= notchSize.width / 2 - 8 ? (delta < 0 ? .left : .right) : .none
+        let inSide = abs(delta) >= notchSize.width / 2 - 10 &&
+            abs(delta) <= notchSize.width / 2 + sideZone + 10 &&
+            point.y >= screenFrame.maxY - notchSize.height - 36 && point.y <= screenFrame.maxY
+        let zone: Zone = inSide ? (delta < 0 ? .left : .right) : .none
         if zone != hoveredZone {
             hoveredZone = zone
             updateTarget()
         }
     }
 
+    func dragHover(_ active: Bool) {
+        guard enabled, active != draggingFiles else { return }
+        draggingFiles = active
+        if active {
+            if state == .collapsed {
+                state = .expanded
+                startTimer()
+            }
+            exitProbe = nil
+            lastInside = now
+        } else if state == .expanded {
+            holdUntil = 0
+        }
+        updateTarget()
+    }
+
+    // File URLs never enter the web app or the account store. A drag can be
+    // picked up again from this panel until it closes, with no disk copy.
+    func stage(_ urls: [URL]) -> Bool {
+        guard enabled else { return false }
+        let local = urls.filter(\.isFileURL)
+        guard !local.isEmpty else { return false }
+        draggingFiles = false
+        var seen = Set(stagedFiles)
+        stagedFiles.append(contentsOf: local.filter { seen.insert($0).inserted })
+        if state != .full { showMini() } else { resize() }
+        lastInside = now
+        holdUntil = now + 3
+        return true
+    }
+
+    func clearStagedFiles() {
+        stagedFiles = []
+        holdUntil = 0
+        lastInside = now
+        resize()
+    }
+
+    func togglePin() {
+        guard enabled, state == .full else { return }
+        let value = !pinned()
+        setPinned(value)
+        isPinned = value
+        exitProbe = nil
+        lastInside = now
+    }
+
     private func startTimer() {
         lastInside = now
         guard timer == nil else { return }
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.checkExit(at: NSEvent.mouseLocation, time: self.now,
-                               busy: NSEvent.pressedMouseButtons != 0 || self.panel.attachedSheet != nil || NSApp.modalWindow != nil)
-            }
+            MainActor.assumeIsolated { self?.pollExit() }
         }
         timer = t
         RunLoop.main.add(t, forMode: .common)
     }
 
-    func checkExit(at point: NSPoint, time: TimeInterval, busy: Bool) {
+    private var interacting: Bool {
+        NSEvent.pressedMouseButtons != 0 || panel.attachedSheet != nil ||
+            NSApp.modalWindow != nil || RunLoop.current.currentMode == .eventTracking
+    }
+
+    private func pollExit() {
+        checkExit(at: NSEvent.mouseLocation, time: now, busy: interacting, inspectWeb: true)
+    }
+
+    func checkExit(at point: NSPoint, time: TimeInterval, busy: Bool, inspectWeb: Bool = false) {
+        guard enabled, state != .collapsed else { return }
         let full = state == .full
-        let area = full ? panel.frame : hitFrame.insetBy(dx: -6, dy: -8)
-        if busy || (full && pinned()) || area.contains(point) {
+        let area = full ? panel.frame : hitFrame
+        let pin = full && pinned()
+        if pin != isPinned {
+            isPinned = pin
             lastInside = time
-        } else if time >= holdUntil && time - lastInside >= 0.4 {
-            dismiss()
+        }
+        if busy || draggingFiles || pin || area.contains(point) {
+            lastInside = time
+            exitProbe = nil
+            return
+        }
+        let grace: TimeInterval = stagedFiles.isEmpty ? 0.4 : 5
+        guard time >= holdUntil, time - lastInside >= grace else { return }
+        guard full, inspectWeb else { dismiss(); return }
+        // Only ask the mounted, local WebView when an exit is actually due.
+        // No text, paths, or form values cross the WebKit boundary.
+        if exitProbe != nil {
+            if time - probeStarted > 1 { dismiss() }
+            return
+        }
+        let id = UUID()
+        exitProbe = id
+        probeStarted = time
+        let web = (console ?? mini).web
+        web.evaluateJavaScript(Self.interactionCheck, in: nil, in: .defaultClient) { [weak self, weak web] result in
+            guard let self, self.exitProbe == id, self.state == .full,
+                  web === (self.console ?? self.mini).web else { return }
+            self.exitProbe = nil
+            let editing = (try? result.get() as? Bool) == true
+            self.checkExit(at: NSEvent.mouseLocation, time: self.now,
+                           busy: self.interacting || (editing && self.panel.isKeyWindow))
         }
     }
+
+    static let interactionCheck = """
+    (() => {
+      const element = document.activeElement;
+      if (element && (element.isContentEditable ||
+          (element.matches('input:not([readonly]), textarea:not([readonly])') &&
+           !element.matches('[type=checkbox],[type=radio],[type=range],[type=button],[type=submit],[type=color]')))) return true;
+      return Array.from(document.querySelectorAll(
+        'dialog[open], .modal-open, [role=dialog], [role=menu], [aria-expanded=true], .fixed.inset-0'
+      )).some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
+    })()
+    """
 
     func toggle() {
         if state == .full && !showingConsole { dismiss() }
@@ -260,6 +398,8 @@ final class IslandHost: ObservableObject {
     }
 
     private func show() {
+        isPinned = pinned()
+        exitProbe = nil
         waitForExit = false
         hoveredZone = .none
         resize()
@@ -287,10 +427,15 @@ final class IslandHost: ObservableObject {
     func dismiss() {
         timer?.invalidate()
         timer = nil
+        exitProbe = nil
+        if state == .full { setPinned(false) }
+        isPinned = false
+        stagedFiles = []
+        draggingFiles = false
         holdUntil = 0
         state = .collapsed
         hoveredZone = .none
-        waitForExit = hitFrame.insetBy(dx: -6, dy: -8).contains(NSEvent.mouseLocation)
+        waitForExit = trigger.contains(NSEvent.mouseLocation)
         mini.restore()
         releaseConsole()
         updateTarget()
@@ -324,10 +469,11 @@ struct AntigravityContent: NSViewRepresentable {
 
 @MainActor @_cdecl("ag_install")
 func installIsland(_ window: UnsafeMutableRawPointer, _ refresh: @escaping @convention(c) () -> Void,
-                   _ pinned: @escaping @convention(c) () -> Bool, _ docked: @escaping @convention(c) (Bool) -> Void,
+                   _ pinned: @escaping @convention(c) () -> Bool, _ setPinned: @escaping @convention(c) (Bool) -> Void,
+                   _ docked: @escaping @convention(c) (Bool) -> Void,
                    _ detach: @escaping @convention(c) () -> Void) -> Bool {
     IslandHost.shared = IslandHost(window: Unmanaged<NSWindow>.fromOpaque(window).takeUnretainedValue(),
-                                   refresh: refresh, pinned: pinned, docked: docked, detach: detach)
+                                   refresh: refresh, pinned: pinned, setPinned: setPinned, docked: docked, detach: detach)
     return IslandHost.shared?.enabled == true
 }
 
